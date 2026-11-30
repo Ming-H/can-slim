@@ -1,22 +1,12 @@
-# macOS
-.DS_Store
-
+# 运行时数据(本技能产生, 不入库)
+outputs/
+cache/
+watchlist.json
+indicators.json
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-venv/
-.venv/
-env/
-*.egg-info/
-
-# Editor / IDE
+# 系统 / IDE
+.DS_Store
 .vscode/
 .idea/
-*.swp
-
-# Local artifacts
-*.json.bak
-output/
