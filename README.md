@@ -57,7 +57,6 @@ can-slim/
 ├── references/
 │   ├── canslim-deep-dive.md         # 七要素详细标准与执行纪律（严格对照原书）
 │   ├── iwencai-query-templates.md   # 问财 query 模板库（含实测可用问法与避坑）
-│   └── case-study-20261005-songfa.md # 实测案例：新判据在真实标的上的判定范例
 ├── README.md
 └── LICENSE
 ```
