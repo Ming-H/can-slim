@@ -88,9 +88,11 @@ CAN SLIM 本质是**基本面（盈利）× 动量（价格/机构）× 市场�
 > "Buy stocks with **increasing numbers of institutional sponsors** — at least 10 or more mutual funds, pension funds, or other professional investors. The best signal is when **top-performing funds are newly buying**. However, be wary of stocks that are **over-owned** — too many institutions owning the same stock means there are fewer buyers left to push it higher. Also watch for **institutional selling**."
 
 **含义**：
-- 至少 10 家机构持有且近几季**家数在增加**
+- **持股机构家数 ≥10 家**（原书核心标准——注意是"家数"不是"持股比例"）
+- 近几季**家数在增加**（比静态比例更重要）
 - **绩优基金新进场**是最有信号意义的买入
 - 警惕过度超配（拥挤）和近期减持
+- 持股占流通比作辅助参考（⚠️ 注意区分："机构持股"含公募+QFII+保险+社保等全部类型 vs "公募基金"仅含公募，两者可差 3 倍）
 
 **为什么重要**：机构是股价上涨的主要推力（"燃料"）。零机构 = 无燃料。但也非越多越好——过度拥挤意味着新增买盘枯竭。
 
@@ -123,7 +125,9 @@ CAN SLIM 本质是**基本面（盈利）× 动量（价格/机构）× 市场�
 | S: 量比 / 换手率 / 流通市值 | `量比` / `换手率` / `流通市值` | ✅ 已实现 |
 | S: 资产负债率 | `资产负债率` | ✅ 已实现 |
 | L: 近 6 月涨跌幅 | `涨跌幅[日期区间]` | ✅ 已实现 |
-| I: 机构持股比例 | `机构持股比例` | ✅ 已实现 |
+| I: 持股机构家数(欧奈尔原书标准) | `机构持股家数` | ✅ 已实现 |
+| I: 持股基金家数 | `基金持股家数` | ✅ 已实现 |
+| I: 机构持股占流通股比例(辅助) | `机构持股占流通股比例` | ✅ 已实现 |
 | I: 主力资金近 5 日净流入 | `主力资金近5日净流入` | ✅ 已实现 |
 | M: 上证/创业板近 20 日涨跌幅 | 指数查询 | ✅ 已实现 |
 

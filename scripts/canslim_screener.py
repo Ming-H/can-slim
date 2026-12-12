@@ -71,8 +71,12 @@ def fetch_all(stock):
     t["L"] = {"pct_6m": gv(r, "涨跌幅")}
     time.sleep(0.3)
 
-    r = ask(stock + "主力资金近5日净流入 机构持股比例")
-    t["I"] = {"main_inflow_5d": gv(r, "主力资金"), "inst_pct": gv(r, "机构持股", "基金持股")}
+    r = ask(stock + "主力资金近5日净流入 机构持股占流通股比例")
+    t["I"] = {"main_inflow_5d": gv(r, "主力资金"), "inst_pct": gv(r, "机构持股")}
+    time.sleep(0.3)
+    r = ask(stock + "机构持股家数 基金持股家数")
+    t["I"]["inst_count"] = gv(r, "机构家数", "持股机构")
+    t["I"]["fund_count"] = gv(r, "基金家数", "持股基金")
     time.sleep(0.3)
 
     r = ask("上证指数 近20日涨跌幅")
