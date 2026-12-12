@@ -1,6 +1,6 @@
 ---
 name: can-slim
-description: CAN SLIM 选股技能，方法论抽象自威廉·欧奈尔《笑傲股市》。当用户想用 CAN SLIM 法则筛选/选股、按"笑傲股市"标准评估某只股票、寻找季度盈利高增+机构买入+创新高的领涨成长股、或问"某股符合 CAN SLIM 吗""帮我用欧奈尔方法选股"时使用。配合同花顺问财接口（hithink-finance/market/zhishu-query）取数，按 C/A/N/S/L/I/M 七要素做体检与筛选。
+description: CAN SLIM 选股技能，方法论抽象自威廉·欧奈尔《笑傲股市》。当用户想用 CAN SLIM 法则筛选/选股、按"笑傲股市"标准评估某只股票、寻找季度盈利高增+机构买入+创新高的领涨成长股、或问"某股符合 CAN SLIM 吗""帮我用欧奈尔方法选股"时使用。配合同花顺 iFinD MCP（默认）或问财接口取数，按 C/A/N/S/L/I/M 七要素做体检与筛选。
 ---
 
 # CAN SLIM 选股 · 笑傲股市方法技能
@@ -10,7 +10,7 @@ description: CAN SLIM 选股技能，方法论抽象自威廉·欧奈尔《笑�
 - 本技能的方法论抽象自 **威廉·欧奈尔（William J. O'Neil）** 的《**笑傲股市**》（*How to Make Money in Stocks*）及其创立的 **CAN SLIM** 法则与 IBD（Investor's Business Daily）体系。
 - CAN SLIM 是**基本面（盈利）+ 动量（价格/机构）+ 市场环境**三者结合的成长股选股法，历史回测在美股牛股上表现突出。
 - **声明**：本技能提供的是选股**框架与体检清单**，**非投资建议，不荐股、不给买卖点承诺**。A 股与美股市场结构、信息披露、机构行为存在差异，应用时需自行校准。市场有风险。
-- 本技能**数据层依赖同花顺问财**：需先安装并配置好 `hithink-finance-query` / `hithink-market-query` / `hithink-zhishu-query` 三个 skill，并在环境中设置 `IWENCAI_API_KEY`。
+- 本技能**数据层默认走同花顺 iFinD 官方 MCP**：在环境中设置 `IFIND_MCP_KEY`（从 https://mcp.51ifind.com 个人中心密钥管理获取），脚本直连 `api-mcp.51ifind.com:8643`，纯标准库无额外依赖。问财为回退数据源（`--source iwencai`，需 `IWENCAI_API_KEY`，从 https://www.iwencai.com/skillhub 获取；注意 iFinD 密钥与问财 key 不通用，混用会返回 401 `invalid_token`）。
 - 详细阈值与原书要点见 `references/canslim-deep-dive.md`；问财 query 模板与字段缺口见 `references/iwencai-query-templates.md`。
 
 ---
@@ -79,25 +79,31 @@ CAN SLIM 七个字母各代表一个选股维度，**全部满足或多数强满
 
 ## 辅助脚本：canslim_screener.py
 
-`scripts/canslim_screener.py` 是**轻量取数与汇总工具**，职责仅限"批量调用问财 + 字段归一化 + 输出体检表"，**不做最终打分**（打分由你按七要素表综合判断）。
+`scripts/canslim_screener.py` 是**轻量取数与汇总工具**，职责仅限"批量取数 + 输出七要素原始数据"，**不做最终打分**（打分由你按七要素表综合判断）。纯 Python 标准库，串行调用（间隔 0.6s，适配 iFinD 免费版每秒 2 个并发上限）。
 
-### 两种模式
 ```bash
-# 模式 A：用一个 CAN SLIM 初筛问句，问财返回候选并整理成表
-python3 scripts/canslim_screener.py --screen "最近一季净利润同比增长大于25%且股价创52周新高的股票"
+# 对指定股票批量取七要素数据（默认 iFinD）
+python3 scripts/canslim_screener.py --tickers "宁德时代,比亚迪,中际旭创"
 
-# 模式 B：对指定股票批量取七要素数据，整理成体检表
-python3 scripts/canslim_screener.py --tickers "宁德时代,比亚迪,中际旭创"  # 七要素全量返回(含M)
+# 回退问财数据源
+python3 scripts/canslim_screener.py --tickers "宁德时代" --source iwencai
 ```
 
 ### 选项
-- `--cli-dir`：覆盖 hithink cli.py 所在根目录（默认 `~/.claude/skills`）
-- `--limit`：问财每页条数（默认 20）
+- `--source`：数据源 `ifind`（默认）或 `iwencai`
 - `--json`：额外输出结构化 JSON
-- 需环境变量 `IWENCAI_API_KEY`
+- iFinD 需环境变量 `IFIND_MCP_KEY`；问财需 `IWENCAI_API_KEY`
+- 注：旧版文档写的 `--screen` / `--cli-dir` / `--limit` 脚本从未实现，已移除说明；初筛候选请先用 iFinD 智能选股（`search_stocks`）或问财问句拿名单，再用 `--tickers` 体检
+
+### iFinD 七要素取数路由
+- C / A：`get_stock_financials`（单季 EPS/营收/归母净利同比；3 年净利复合、ROE、每股经营现金流、EPS、资产负债率）
+- N / L：`get_stock_performance`（年最高价、近 3/6/12 月涨跌幅）
+- S：`stock_highfreq_quotes`（最新价、量比、换手率、流通/总市值）
+- I：`get_stock_shareholders`（机构/基金持股比例、持股机构数）
+- M：`index_data`（上证/沪深300/创业板指近 20 日涨跌幅）
 
 ### 职责边界
-- ✅ 做：按要素路由调用 finance/market/zhishu cli.py、中文字段容错匹配、汇总成 Markdown 表格、标注数据缺口
+- ✅ 做：按要素路由取数、汇总输出、标注取数失败
 - ❌ 不做：最终打分、买卖点判断、催化剂真伪判断（这些归你）
 
 ---

@@ -1,16 +1,157 @@
 #!/usr/bin/env python3
-"""CAN SLIM 七要素全量取数 v2.0 — 直接调问财API, 忠实原书."""
-import argparse, json, os, secrets, time, urllib.request
+"""CAN SLIM 七要素取数 — 默认走同花顺 iFinD MCP（custom.ifind 连接器），
+--source iwencai 时回退问财直连（需有效 IWENCAI_API_KEY 或 custom.iwencai）。
+
+只取数不打分；串行调用，间隔 0.6s（免费版并发上限每秒 2 个）。
+"""
+import argparse, json, os, secrets, sys, time, urllib.error, urllib.request
+
+sys.path.insert(0, os.path.expanduser("~/workspace/custom-connectors/custom.ifind/bin"))
+
+# ---------------- iFinD 后端 ----------------
+
+def _extract_text(data):
+    """从 MCP tools/call 返回里抽出文本内容，表格转成紧凑行。"""
+    try:
+        contents = data["result"]["content"]
+    except (TypeError, KeyError):
+        return str(data)[:600]
+    parts = []
+    for c in contents:
+        text = c.get("text", "") if isinstance(c, dict) else str(c)
+        try:
+            parsed = json.loads(text)
+            data = parsed.get("data", {}) if isinstance(parsed, dict) else {}
+            if isinstance(data, dict) and data.get("answer"):
+                lines = str(data["answer"]).splitlines()
+                parts.append("\n".join(lines[:14]))
+                continue
+            tables = data.get("tables") if isinstance(data, dict) else None
+            if tables:
+                for tbl in tables:
+                    if isinstance(tbl, list):
+                        for row in tbl:
+                            if isinstance(row, list):
+                                parts.append(" | ".join(str(x) for x in row))
+                            else:
+                                parts.append(str(row))
+                    else:
+                        parts.append(str(tbl)[:400])
+                continue
+        except (json.JSONDecodeError, AttributeError):
+            pass
+        parts.append(text[:800])
+    return "\n".join(parts) if parts else "（空返回）"
+
+class _DirectIfindMcp:
+    """无连接器环境时的直连实现：密钥读环境变量 IFIND_MCP_KEY，
+    从 https://mcp.51ifind.com 个人中心密钥管理获取。"""
+    BASE = "https://api-mcp.51ifind.com:8643/ds-mcp-servers"
+    SERVERS = {
+        "stock": f"{BASE}/hexin-ifind-ds-stock-mcp",
+        "index": f"{BASE}/hexin-ifind-ds-index-mcp",
+    }
+
+    def __init__(self, server):
+        self.url = self.SERVERS[server]
+        self.key = os.environ.get("IFIND_MCP_KEY", "")
+        if not self.key:
+            raise SystemExit("未设置 IFIND_MCP_KEY，且无 custom.ifind 连接器")
+        self.session = None
+        self.req_id = 0
+
+    def _post(self, payload, timeout=60):
+        headers = {"Content-Type": "application/json",
+                   "Accept": "application/json, text/event-stream",
+                   "Authorization": self.key, "User-Agent": "can-slim"}
+        if self.session:
+            headers["Mcp-Session-Id"] = self.session
+        req = urllib.request.Request(self.url, data=json.dumps(payload).encode(),
+                                     headers=headers)
+        opener = urllib.request.build_opener(_NoRedirect())
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            session = resp.headers.get("Mcp-Session-Id")
+            status = resp.status
+        data = None
+        if raw.strip():
+            lines = [ln[5:].strip() for ln in raw.splitlines() if ln.startswith("data:")]
+            try:
+                data = json.loads(lines[-1] if lines else raw)
+            except json.JSONDecodeError:
+                data = raw
+        return status, session, data
+
+    def call(self, tool, params):
+        if not self.session:
+            self.req_id += 1
+            status, session, _ = self._post({
+                "jsonrpc": "2.0", "id": self.req_id, "method": "initialize",
+                "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                           "clientInfo": {"name": "http-client", "version": "1.0.0"}}},
+                timeout=30)
+            if status >= 400 or not session:
+                raise SystemExit(f"iFinD initialize failed: HTTP {status}")
+            self.session = session
+            self._post({"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=10)
+        self.req_id += 1
+        return self._post({"jsonrpc": "2.0", "id": self.req_id, "method": "tools/call",
+                           "params": {"name": tool, "arguments": params}})[::2]
+
+class IfindBackend:
+    def __init__(self):
+        try:
+            from ifind_mcp import IfindMcp
+            self._cls = IfindMcp
+        except ImportError:
+            self._cls = _DirectIfindMcp
+        self._clients = {}
+
+    def call(self, server, tool, params):
+        if server not in self._clients:
+            self._clients[server] = self._cls(server)
+        try:
+            _, data = self._clients[server].call(tool, params)
+            return _extract_text(data)
+        except SystemExit as exc:
+            return f"取数失败: {exc}"
+        except Exception as exc:
+            return f"取数失败: {exc}"
+        finally:
+            time.sleep(0.6)
+
+def fetch_ifind(stock, be, market_cache):
+    t = {}
+    t["C"] = be.call("stock", "get_stock_financials",
+        {"query": f"{stock}最近一季每股收益同比增长率、营业收入同比增长率、归母净利润同比增长率"})
+    t["A"] = be.call("stock", "get_stock_financials",
+        {"query": f"{stock}近三年净利润复合增长率、净资产收益率ROE、每股经营现金流量、基本每股收益、资产负债率"})
+    t["N"] = be.call("stock", "get_stock_performance",
+        {"query": f"{stock}最新价、52周最高价、近1年涨跌幅"})
+    t["S"] = be.call("stock", "stock_highfreq_quotes",
+        {"symbols": stock, "indicators": "最新价,量比,换手率,流通市值,总市值",
+         "data_mode": "real_time", "interval": 1})
+    t["L"] = be.call("stock", "get_stock_performance",
+        {"query": f"{stock}近3个月涨跌幅、近6个月涨跌幅、近1年涨跌幅"})
+    t["I"] = be.call("stock", "get_stock_shareholders",
+        {"query": f"{stock}机构投资者持股比例、基金持股比例、机构持股家数"})
+    if "M" not in market_cache:
+        market_cache["M"] = be.call("index", "index_data",
+            {"query": "上证指数、沪深300、创业板指近20个交易日涨跌幅"})
+    t["M"] = market_cache["M"]
+    return t
+
+# ---------------- 问财后端（回退） ----------------
 
 IW_URL = "https://openapi.iwencai.com/v1/query2data"
 
-def ask(query, limit=5):
-    key = os.environ.get("IWENCAI_API_KEY", "")
-    if not key:
-        return {}
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise RuntimeError("redirect refused, verify the endpoint")
+
+def ask_iwencai(query, limit=5):
     body = json.dumps({"query": query, "perpage": limit, "page": 1}).encode()
     req = urllib.request.Request(IW_URL, data=body, headers={
-        "Authorization": "Bearer " + key,
         "Content-Type": "application/json",
         "X-Claw-Call-Type": "normal",
         "X-Claw-Skill-Id": "hithink-finance-query",
@@ -19,68 +160,45 @@ def ask(query, limit=5):
         "X-Claw-Plugin-Version": "none",
         "X-Claw-Trace-Id": secrets.token_hex(32)})
     try:
-        d = json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8"))
+        sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
+        from dynamic_credentials import add_surrogate_to_request
+        add_surrogate_to_request(req, "custom.iwencai",
+                                 allowed_hosts=["openapi.iwencai.com"])
+    except Exception:
+        key = os.environ.get("IWENCAI_API_KEY", "")
+        if not key:
+            print("问财取数失败：无 custom.iwencai 连接器凭据，也未设置 "
+                  "IWENCAI_API_KEY", file=sys.stderr)
+            return {}
+        req.add_header("Authorization", "Bearer " + key)
+    try:
+        opener = urllib.request.build_opener(_NoRedirect())
+        with opener.open(req, timeout=30) as resp:
+            d = json.loads(resp.read().decode("utf-8"))
         datas = d.get("datas") or []
         return datas[0] if datas else {}
-    except Exception:
+    except Exception as exc:
+        print(f"问财取数失败: {exc}", file=sys.stderr)
         return {}
 
-def gv(row, *kws):
-    if not row:
-        return None
-    for k, v in row.items():
-        for kw in kws:
-            if kw in str(k):
-                try:
-                    return round(float(str(v).replace(",", "").replace("%", "").strip()), 2)
-                except (TypeError, ValueError):
-                    return str(v)[:30]
-    return None
-
-def fetch_all(stock):
+def fetch_iwencai(stock):
+    queries = {
+        "C": stock + "最近一季每股收益同比增长率 最近一季营业收入同比增长率 最近一季归母净利润同比增长率",
+        "A": stock + "近三年净利润复合增长率 ROE 每股经营现金流量 基本每股收益 资产负债率",
+        "N": stock + "52周最高价 最新价 近1年涨跌幅",
+        "S": stock + "量比 换手率 流通市值",
+        "L": stock + "近6个月涨跌幅",
+        "I": stock + "主力资金近5日净流入 机构持股比例",
+        "M": "上证指数 创业板指 近20日涨跌幅",
+    }
     t = {}
-    r = ask(stock + "最近一季每股收益同比增长率 最近一季营业收入同比增长率")
-    t["C"] = {"eps_yoy": gv(r, "每股收益同比增长"), "rev_yoy": gv(r, "营业收入同比增长")}
-    time.sleep(0.3)
-    r = ask(stock + "最近一季归母净利润同比增长率")
-    t["C"]["np_yoy"] = gv(r, "归母净利润同比增长")
-    time.sleep(0.3)
-
-    r = ask(stock + "近三年净利润复合增长率 ROE")
-    t["A"] = {"np_3y_cagr": gv(r, "复合增长率"), "roe": gv(r, "ROE", "净资产收益率")}
-    time.sleep(0.3)
-    r = ask(stock + "每股经营现金流量 基本每股收益")
-    t["A"]["ocf_per_share"] = gv(r, "经营现金流")
-    t["A"]["eps"] = gv(r, "基本每股收益")
-    time.sleep(0.3)
-
-    r = ask(stock + "52周最高价 最新价")
-    hi = gv(r, "最高价")
-    px = gv(r, "最新价")
-    t["N"] = {"hi_52w": hi, "price": px, "from_high_pct": round((px/hi-1)*100,1) if hi and px and hi>0 else None}
-    time.sleep(0.3)
-
-    r = ask(stock + "量比 换手率 流通市值")
-    t["S"] = {"volume_ratio": gv(r, "量比"), "turnover": gv(r, "换手率"), "float_mcap": gv(r, "流通市值")}
-    time.sleep(0.3)
-    r = ask(stock + "资产负债率")
-    t["S"]["debt_ratio"] = gv(r, "资产负债率")
-    time.sleep(0.3)
-
-    r = ask(stock + "近6个月涨跌幅")
-    t["L"] = {"pct_6m": gv(r, "涨跌幅")}
-    time.sleep(0.3)
-
-    r = ask(stock + "主力资金近5日净流入 机构持股比例")
-    t["I"] = {"main_inflow_5d": gv(r, "主力资金"), "inst_pct": gv(r, "机构持股", "基金持股")}
-    time.sleep(0.3)
-
-    r = ask("上证指数 近20日涨跌幅")
-    t["M"] = {"sh_20d": gv(r, "涨跌幅")}
-    time.sleep(0.3)
-    r = ask("创业板指 近20日涨跌幅")
-    t["M"]["cyb_20d"] = gv(r, "涨跌幅")
+    for k, q in queries.items():
+        row = ask_iwencai(q)
+        t[k] = "; ".join(f"{a}={b}" for a, b in row.items()) if row else "数据缺失"
+        time.sleep(0.3)
     return t
+
+# ---------------- 输出 ----------------
 
 STANDARDS = [
     ("C", "当季EPS同比", "+25%起(40%+更佳), 营收同步≥25%"),
@@ -95,21 +213,21 @@ STANDARDS = [
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--tickers", required=True)
+    ap.add_argument("--source", choices=["ifind", "iwencai"], default="ifind")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
+    be = IfindBackend() if args.source == "ifind" else None
+    market_cache = {}
     for stock in args.tickers.split(","):
         stock = stock.strip()
         if not stock:
             continue
-        t = fetch_all(stock)
-        print("\n### " + stock + " CAN SLIM 七要素体检\n")
-        print("| 要素 | 欧奈尔标准 | 实际值 |")
-        print("|---|---|---|")
+        t = fetch_ifind(stock, be, market_cache) if be else fetch_iwencai(stock)
+        print(f"\n### {stock} CAN SLIM 七要素体检（数据源: {args.source}）\n")
         for e, name, std in STANDARDS:
-            d = t.get(e, {})
-            parts = [k + "=" + str(v) for k, v in d.items() if v is not None]
-            actual = "; ".join(parts) if parts else "数据缺失"
-            print("| **" + e + " " + name + "** | " + std + " | " + actual + " |")
-        print("\n> 打分由Claude按七要素标准综合判断\n")
+            print(f"**{e} {name}**（标准: {std}）")
+            print(t.get(e, "数据缺失"))
+            print()
+        print("> 打分由助手按七要素标准综合判断\n")
         if args.json:
             print(json.dumps(t, ensure_ascii=False, indent=2))

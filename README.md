@@ -1,7 +1,7 @@
 # can-slim · 笑傲股市 CAN SLIM 选股 Skill
 
 > 把威廉·欧奈尔《笑傲股市》的 **CAN SLIM** 选股法则，抽象成可执行的 Claude Code skill。
-> 配合同花顺问财接口取数，按 **C / A / N / S / L / I / M** 七要素做选股体检。
+> 配合同花顺 iFinD MCP（默认）或问财接口取数，按 **C / A / N / S / L / I / M** 七要素做选股体检。
 
 ⚠️ **声明**：本技能提供选股**框架与体检清单**，**非投资建议，不荐股、不给买卖点承诺**。CAN SLIM 原版阈值源自美股，A 股应用需自行校准。市场有风险。
 
@@ -11,15 +11,12 @@
 
 一个**混合型** skill：
 - **知识层**：CAN SLIM 七要素方法论（当季收益 / 年度收益 / 新催化新高 / 供需 / 领涨强度 / 机构持仓 / 大盘方向）。
-- **执行层**：分步选股工作流 + 轻量辅助脚本，调用问财接口批量取数、汇总成体检表。
+- **执行层**：分步选股工作流 + 轻量辅助脚本，调用 iFinD MCP 批量取数、汇总成体检表。
 
 ## 依赖
 
-1. 同花顺问财三个 skill（数据源）：
-   - `hithink-finance-query`（C / A / I）
-   - `hithink-market-query`（N / S / L）
-   - `hithink-zhishu-query`（M）
-2. 环境变量 **`IWENCAI_API_KEY`**：从 https://www.iwencai.com/skillhub 获取。
+1. 环境变量 **`IFIND_MCP_KEY`**（默认数据源，同花顺 iFinD 官方 MCP）：从 https://mcp.51ifind.com 个人中心密钥管理获取。脚本纯标准库直连，无需安装其他 skill。
+2. 可选回退：环境变量 **`IWENCAI_API_KEY`**（同花顺问财）：从 https://www.iwencai.com/skillhub 获取，运行时加 `--source iwencai`。注意 iFinD 密钥与问财 key 不通用。
 
 ## 安装
 
@@ -39,11 +36,11 @@ rsync -a --exclude='.git' --exclude='.DS_Store' \
 ## 辅助脚本
 
 ```bash
-# 初筛候选
-python3 scripts/canslim_screener.py --screen "最近一季净利润同比增长大于25%且股价创52周新高的股票"
-
-# 对指定股票做七要素体检
+# 对指定股票做七要素体检（默认 iFinD 取数）
 python3 scripts/canslim_screener.py --tickers "宁德时代,比亚迪"
+
+# 回退问财取数
+python3 scripts/canslim_screener.py --tickers "宁德时代,比亚迪" --source iwencai
 ```
 
 脚本只取数汇总，**不打分**——最终判断由 Claude 按 `SKILL.md` 七要素表综合做出。
