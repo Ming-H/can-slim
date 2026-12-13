@@ -184,7 +184,7 @@ roe=41%                 "距高点-15%接近新高"       "利润增长可持续
 python3 scripts/canslim_screener.py --tickers "宁德时代,比亚迪,中际旭创"
 
 # 附 JSON 输出
-python3 scripts/canslim_screener.py --tickers "恒力重工" --json
+python3 scripts/canslim_screener.py --tickers "宁德时代" --json
 ```
 
 ### 在 Claude Code 中使用
@@ -198,7 +198,7 @@ python3 scripts/canslim_screener.py --tickers "恒力重工" --json
 ### 输出示例
 
 ```
-### 恒力重工 CAN SLIM 七要素体检
+### 宁德时代 CAN SLIM 七要素体检
 
 | 要素 | 欧奈尔标准 | 实际值 |
 |---|---|---|
@@ -208,7 +208,7 @@ python3 scripts/canslim_screener.py --tickers "恒力重工" --json
 | S 供需 | 放量/缩量/流通适中/低负债 | volume_ratio=1.94; debt_ratio=77.55 |
 | L 领涨强度 | RS≥80(近6月百分位近似) | pct_6m=33.22 |
 | I 机构持仓 | 多家机构持有且增持 | main_inflow=1.05亿; inst_pct=46.69 |
-| M 大盘方向 | 确认上升市才买(总开关) | sh_20d=-0.14; cyb_20d=-4.50 |
+| M 大盘方向 | 确认上升市才买(总开关) | sh_20d=+0.52; cyb_20d=+1.20 |
 
 > 打分由Claude按七要素标准综合判断
 ```
