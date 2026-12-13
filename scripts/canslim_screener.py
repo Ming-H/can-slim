@@ -64,6 +64,47 @@ def top10(code):
     return {"end_date":ed,"oneil_count":oc,"oneil_pct":op,"detail_count":st,
             "detail_pct":{k2:round(v2,2) for k2,v2 in pc.items() if v2>0},"holders":det}
 
+# ══ I 多期: 十大流通股东历史趋势(v4.0) ══
+def top10_multi(code):
+    """拉多期十大流通股东, 输出欧奈尔口径逐期统计."""
+    sym = code + (".SH" if str(code).startswith("6") else ".SZ")
+    u = ('https://datacenter-web.eastmoney.com/api/data/v1/get?'
+         'reportName=RPT_F10_EH_FREEHOLDERS&columns=ALL&'
+         f'filter=(SECUCODE%3D%22{sym}%22)'
+         '&sortColumns=END_DATE+DESC,HOLDER_RANK+ASC&pageSize=60&source=HSF10&client=PC')
+    try:
+        r = urllib.request.Request(u, headers={"User-Agent":"Mozilla/5.0"})
+        d = json.loads(urllib.request.urlopen(r, timeout=15).read().decode("utf-8"))
+    except: return {"error":"multi-period API failed"}
+    rows = (d.get("result") or {}).get("data") or []
+    from collections import defaultdict
+    by_p = defaultdict(list)
+    for row in rows:
+        ed = (row.get("END_DATE") or "")[:10]
+        nm = row.get("HOLDER_NAME","")
+        tp = row.get("HOLDER_TYPE","")
+        ra = row.get("FREE_HOLDNUM_RATIO",0) or 0
+        cg = row.get("HOLDNUM_CHANGE_NAME","") or row.get("HOLD_CHANGE","")
+        if not nm or ra <= 0: continue
+        c, lb = ch(nm, tp)
+        by_p[ed].append({"name":nm,"type":tp,"ratio":round(ra,2),"cat":c,"label":lb,"chg":cg})
+    out = []
+    for ed in sorted(by_p.keys(), reverse=True):
+        hs = by_p[ed]
+        if len(hs) < 5: continue
+        cats = defaultdict(lambda: {"n":0,"pct":0.0,"new":0})
+        for h in hs:
+            cats[h["cat"]]["n"] += 1
+            cats[h["cat"]]["pct"] += h["ratio"]
+            if h["chg"] in ("新进","增加"): cats[h["cat"]]["new"] += 1
+        oc = sum(cats[c]["n"] for c in ["mutual_fund","social_security","insurance"])
+        op = round(sum(cats[c]["pct"] for c in ["mutual_fund","social_security","insurance"]),2)
+        on = sum(cats[c]["new"] for c in ["mutual_fund","social_security","insurance"])
+        out.append({"period":ed,"oneil_count":oc,"oneil_pct":op,"oneil_new_or_up":on,
+                   "detail":{c:cats[c]["n"] for c in ["mutual_fund","social_security","insurance","northbound","private_fund","other"] if cats[c]["n"]>0},
+                   "holders":hs})
+    return {"periods":out}
+
 # ══ M: 派发日+跟进日(东财K线) ══
 def market_dir():
     u = ("https://push2his.eastmoney.com/api/qt/stock/kline/get?"
@@ -185,5 +226,24 @@ if __name__ == "__main__":
                 fl = "✅" if hd["cat"] in ("mutual_fund","social_security","insurance") else "❌"
                 print("| "+str(hd["rank"])+" | "+hd["name"][:30]+" | "+str(hd["ratio"])+"% | "+fl+" "+hd["label"]+" |")
             print()
+        # I 多期趋势
+        multi = top10_multi(code)
+        if "periods" in multi and multi["periods"]:
+            print("#### I 要素·十大流通股东多期趋势(欧奈尔口径)\n")
+            print("| 报告期 | 欧奈尔机构 | 占流通比 | 新进/增持 | 公募 | 社保 | 保险 | 北向(不数) |")
+            print("|---|---:|---:|---:|---:|---:|---:|---:|")
+            for p in multi["periods"]:
+                dt = p.get("detail",{})
+                print(f"| {p['period']} | **{p['oneil_count']}家** | {p['oneil_pct']}% | {p['oneil_new_or_up']} | {dt.get('mutual_fund',0)} | {dt.get('social_security',0)} | {dt.get('insurance',0)} | {dt.get('northbound',0)} |")
+            # 趋势判定
+            if len(multi["periods"]) >= 2:
+                latest, prev = multi["periods"][0], multi["periods"][1]
+                if latest["oneil_count"] > prev["oneil_count"]:
+                    trend = "📈 机构家数在增加(欧奈尔正面信号)"
+                elif latest["oneil_count"] < prev["oneil_count"]:
+                    trend = "📉 机构家数在减少(警惕)"
+                else:
+                    trend = "→ 持平"
+                print(f"\n**趋势**: {trend}\n")
         if args.json:
             print(json.dumps(t, ensure_ascii=False, indent=2, default=str))
